@@ -79,3 +79,12 @@ Endpoint obchází `FrontController::init()`. API volání proto nevytváří co
 - **Fáze 3 – dump pro lokální Docker**: streamovaný dump v PHP bez `mysqldump`, profily (struktura / katalog / plný), vynechání velkých tabulek a anonymizace osobních údajů už při exportu.
 - **Fáze 4 – nahrání verze modulu**: jen moduly `lmn_*`, ukázka diffu, schválení v administraci, automatická záloha a rollback.
 - Čtení souborů modulů a šablon na produkci, např. pro porovnání s repozitářem.
+
+## Licence
+
+© 2026 Roman Pospíšilík. Modul je zveřejněný pod licencí **[PolyForm Shield 1.0.0](https://polyformproject.org/licenses/shield/1.0.0)**, plné znění je v souboru [`LICENSE`](LICENSE).
+
+- **Smíte:** modul zdarma používat i na vlastním (komerčním) e-shopu, upravovat ho a sdílet. Vždy s textem licence a řádkem `Required Notice`.
+- **Nesmíte:** modul ani jeho upravenou verzi prodávat ani nabízet jako produkt nebo službu, která mu nebo službám autora konkuruje (např. placený modul na PrestaShop Addons nebo placená MCP služba). Zakázaný je konkurenční produkt i tehdy, když je nabízený zdarma.
+
+O jiné využití se můžete s autorem dohodnout.

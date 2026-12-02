@@ -3,7 +3,7 @@
  * LMN MCP connector
  *
  * @author    Roman Pospíšilík
- * @license   Proprietary
+ * @license   PolyForm-Shield-1.0.0 https://polyformproject.org/licenses/shield/1.0.0
  */
 if (!defined('_PS_VERSION_') && !defined('LMN_MCP_TESTING')) {
     exit;

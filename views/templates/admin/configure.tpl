@@ -2,7 +2,7 @@
  * LMN MCP connector
  *
  * @author    Roman Pospíšilík
- * @license   Proprietary
+ * @license   PolyForm-Shield-1.0.0 https://polyformproject.org/licenses/shield/1.0.0
  *}
 <style>
   .lmn-mcp pre { white-space: pre-wrap; word-break: break-all; background: #f5f6f7; border: 1px solid #dfe3e6; padding: 10px; font-size: 12px; }
