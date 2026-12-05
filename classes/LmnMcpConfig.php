@@ -36,6 +36,8 @@ class LmnMcpConfig
             'LMN_MCP_TOKEN_HASH' => '',
             'LMN_MCP_TOKEN_HINT' => '',
             'LMN_MCP_EXPIRES' => 0,
+            'LMN_MCP_STARTED' => 0,
+            'LMN_MCP_LOG_FROM' => 0,
         ];
     }
 

@@ -87,6 +87,56 @@ class LmnMcpAudit
         return is_array($rows) ? $rows : [];
     }
 
+    public static function lastId()
+    {
+        return (int) Db::getInstance()->getValue('SELECT MAX(`id_lmn_mcp_log`) FROM ' . self::table());
+    }
+
+    /**
+     * Statistics of the requests logged after audit row $fromId (= the current session).
+     *
+     * @return array
+     */
+    public static function sessionStats($fromId)
+    {
+        $db = Db::getInstance();
+        $where = '`id_lmn_mcp_log` > ' . (int) $fromId;
+
+        $totals = $db->getRow('SELECT
+                SUM(`rpc_method` = "tools/call") AS `calls`,
+                SUM(`rpc_method` = "tools/call" AND `status` <> "ok") AS `errors`,
+                SUM(`status` = "denied") AS `denied`
+            FROM ' . self::table() . ' WHERE ' . $where);
+
+        $last = $db->getRow('SELECT `tool`, `status`, `duration_ms`,
+                TIMESTAMPDIFF(SECOND, `date_add`, NOW()) AS `ago`
+            FROM ' . self::table() . '
+            WHERE ' . $where . ' AND `rpc_method` = "tools/call"
+            ORDER BY `id_lmn_mcp_log` DESC');
+
+        $client = '';
+        $init = $db->getValue('SELECT `args` FROM ' . self::table() . '
+            WHERE ' . $where . ' AND `rpc_method` = "initialize"
+            ORDER BY `id_lmn_mcp_log` DESC');
+        if ($init) {
+            $info = json_decode((string) $init, true);
+            if (is_array($info) && isset($info['name']) && is_string($info['name'])) {
+                $client = self::cut(trim($info['name'] . ' ' . (isset($info['version']) && is_string($info['version']) ? $info['version'] : '')), 60);
+            }
+        }
+
+        return [
+            'calls' => (int) (isset($totals['calls']) ? $totals['calls'] : 0),
+            'errors' => (int) (isset($totals['errors']) ? $totals['errors'] : 0),
+            'denied' => (int) (isset($totals['denied']) ? $totals['denied'] : 0),
+            'last_tool' => $last ? (string) $last['tool'] : '',
+            'last_status' => $last ? (string) $last['status'] : '',
+            'last_ms' => $last ? (int) $last['duration_ms'] : 0,
+            'last_ago' => $last ? max(0, (int) $last['ago']) : null,
+            'client' => $client,
+        ];
+    }
+
     public static function prune()
     {
         return Db::getInstance()->execute('DELETE FROM ' . self::table() . '
@@ -95,6 +145,9 @@ class LmnMcpAudit
 
     public static function clear()
     {
+        // TRUNCATE restarts the ids, so the running session must count from zero.
+        LmnMcpConfig::set('LMN_MCP_LOG_FROM', 0);
+
         return Db::getInstance()->execute('TRUNCATE TABLE ' . self::table());
     }
 

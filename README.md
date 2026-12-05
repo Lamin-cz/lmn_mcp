@@ -1,5 +1,7 @@
 # LMN MCP konektor (`lmn_mcp`)
 
+**Čeština** | [English](README.en.md)
+
 Modul pro PrestaShop, který na omezenou dobu zpřístupní obchod AI asistentovi (Claude Code a další MCP klienti) **jen pro čtení**: dotazy do živé databáze, logy, moduly, hooky, overrides a mazání cache.
 
 Komunikuje přes standardní **MCP (Model Context Protocol)** po HTTP, takže v Claude Code stačí jeden příkaz `claude mcp add` a nástroje jsou rovnou k dispozici.
@@ -48,6 +50,15 @@ Druhá možnost je `.mcp.json` v repozitáři projektu, kde se token čte z prom
 | `logs_list` / `log_read` | konec logu s filtrem (`var/logs`, `app/logs`, `log/`, PHP error log) |
 | `ps_logs` | tabulka `ps_log` |
 | `cache_clear` | cache Smarty, Symfony, media, XML nebo vše (jediná operace, která něco mění) |
+
+## Ukazatel v administraci
+
+Když je relace aktivní, je v horní liště administrace vedle vyhledávání pulzující štítek **MCP**. Ukazuje odpočet do konce relace a počet dotazů, které asistent v relaci provedl.
+
+- **Po najetí myší:** zobrazí se karta s časem, do kdy relace platí, zbývajícím časem, počtem dotazů a chyb, posledním nástrojem, klientem a počtem odmítnutých požadavků.
+- **Obnovování:** data se načítají každých 15 s přes skrytý controller `AdminLmnMcpStatus`. Každý nový dotaz štítek krátce rozbliká.
+- **Barvy:** posledních 5 minut je štítek oranžový, poslední minutu červený. Po vypršení zešedne a zmizí.
+- **Kliknutí:** otevře konfiguraci modulu.
 
 ## Bezpečnost
 

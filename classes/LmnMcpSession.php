@@ -21,6 +21,9 @@ class LmnMcpSession
         LmnMcpConfig::set('LMN_MCP_TOKEN_HASH', hash('sha256', $token));
         LmnMcpConfig::set('LMN_MCP_TOKEN_HINT', substr($token, -4));
         LmnMcpConfig::set('LMN_MCP_EXPIRES', time() + self::clampMinutes($minutes) * 60);
+        LmnMcpConfig::set('LMN_MCP_STARTED', time());
+        // Requests of this session are the audit rows above this id (timezone-independent).
+        LmnMcpConfig::set('LMN_MCP_LOG_FROM', LmnMcpAudit::lastId());
 
         return $token;
     }
@@ -58,6 +61,11 @@ class LmnMcpSession
     public static function remainingSeconds()
     {
         return self::isActive() ? self::expiresAt() - time() : 0;
+    }
+
+    public static function startedAt()
+    {
+        return (int) LmnMcpConfig::get('LMN_MCP_STARTED');
     }
 
     public static function verifyToken($token)

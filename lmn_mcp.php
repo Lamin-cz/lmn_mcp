@@ -30,7 +30,7 @@ class Lmn_Mcp extends Module
     {
         $this->name = 'lmn_mcp';
         $this->tab = 'administration';
-        $this->version = '0.1.1';
+        $this->version = '0.2.0';
         $this->author = 'Roman Pospíšilík';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -53,14 +53,121 @@ class Lmn_Mcp extends Module
 
         return parent::install()
             && LmnMcpAudit::install()
-            && LmnMcpConfig::installDefaults();
+            && LmnMcpConfig::installDefaults()
+            && $this->installStatusTab()
+            && $this->registerHook('displayBackOfficeHeader');
     }
 
     public function uninstall()
     {
-        return LmnMcpAudit::uninstall()
+        return $this->uninstallStatusTab()
+            && LmnMcpAudit::uninstall()
             && LmnMcpConfig::uninstall()
             && parent::uninstall();
+    }
+
+    /**
+     * Hidden admin controller that serves the live status of the header indicator.
+     */
+    public function installStatusTab()
+    {
+        if (Tab::getIdFromClassName('AdminLmnMcpStatus')) {
+            return true;
+        }
+        $tab = new Tab();
+        $tab->class_name = 'AdminLmnMcpStatus';
+        $tab->module = $this->name;
+        $tab->active = true;
+        $tab->id_parent = -1;
+        $tab->name = [];
+        foreach (Language::getLanguages(false) as $lang) {
+            $tab->name[(int) $lang['id_lang']] = 'LMN MCP status';
+        }
+
+        return (bool) $tab->add();
+    }
+
+    public function uninstallStatusTab()
+    {
+        $idTab = (int) Tab::getIdFromClassName('AdminLmnMcpStatus');
+        if (!$idTab) {
+            return true;
+        }
+        $tab = new Tab($idTab);
+
+        return (bool) $tab->delete();
+    }
+
+    // ------------------------------------------------------- header indicator
+
+    /**
+     * Adds the "AI connected" indicator next to the search box in the back office header
+     * while a session is active.
+     */
+    public function hookDisplayBackOfficeHeader()
+    {
+        if (!LmnMcpSession::isActive()
+            || empty($this->context->employee)
+            || !$this->context->employee->isLoggedBack()
+        ) {
+            return '';
+        }
+
+        $data = $this->getIndicatorData();
+        $data['config_url'] = $this->context->link->getAdminLink('AdminModules', true, [], ['configure' => $this->name]);
+        $data['status_url'] = $this->context->link->getAdminLink('AdminLmnMcpStatus') . '&ajax=1&action=status';
+        $data['i18n'] = [
+            'title' => $this->l('AI assistant connected'),
+            'expired_title' => $this->l('MCP session ended'),
+            'token' => $this->l('token'),
+            'valid_until' => $this->l('Valid until'),
+            'remaining' => $this->l('Remaining'),
+            'queries' => $this->l('Queries in this session'),
+            'errors' => $this->l('errors'),
+            'last_query' => $this->l('Last query'),
+            'no_query' => $this->l('none yet'),
+            'ago' => $this->l('%s ago'),
+            'client' => $this->l('Client'),
+            'denied' => $this->l('Refused requests'),
+            'manage' => $this->l('Click to manage the connector'),
+            'expired' => $this->l('ended'),
+        ];
+
+        $flags = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE;
+        return '<link rel="stylesheet" href="' . htmlspecialchars($this->assetUrl('css/indicator.css')) . '">'
+            . '<script>window.lmnMcpIndicator = ' . json_encode($data, $flags) . ';</script>'
+            . '<script src="' . htmlspecialchars($this->assetUrl('js/indicator.js')) . '" defer></script>';
+    }
+
+    /** URL of a file in views/, with ?v= changing whenever the file changes (busts the browser cache). */
+    private function assetUrl($file)
+    {
+        return $this->_path . 'views/' . $file . '?v=' . (int) @filemtime(__DIR__ . '/views/' . $file);
+    }
+
+    /**
+     * Current session state for the header indicator (also served by AdminLmnMcpStatus).
+     *
+     * @return array
+     */
+    public function getIndicatorData()
+    {
+        $active = LmnMcpSession::isActive();
+        $expires = LmnMcpSession::expiresAt();
+        $started = LmnMcpSession::startedAt();
+        $remaining = LmnMcpSession::remainingSeconds();
+        $stats = $active ? LmnMcpAudit::sessionStats((int) LmnMcpConfig::get('LMN_MCP_LOG_FROM')) : [];
+
+        return array_merge([
+            'active' => $active,
+            'remaining' => $remaining,
+            // Length of the whole window, for the progress bar; extending prolongs it.
+            'total' => $active && $started > 0 && $expires > $started ? $expires - $started : max($remaining, 1),
+            'expires_time' => $active ? date('H:i', $expires) : '',
+            'expires_date' => $active ? date('j. n.', $expires) : '',
+            'expires_today' => $active && date('Y-m-d', $expires) === date('Y-m-d'),
+            'token_hint' => $active ? (string) LmnMcpConfig::get('LMN_MCP_TOKEN_HINT') : '',
+        ], $stats);
     }
 
     // ------------------------------------------------------------ back office
