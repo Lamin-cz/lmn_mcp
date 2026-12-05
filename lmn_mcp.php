@@ -17,6 +17,7 @@ require_once __DIR__ . '/classes/LmnMcpSession.php';
 require_once __DIR__ . '/classes/LmnMcpAudit.php';
 require_once __DIR__ . '/classes/LmnMcpSqlGuard.php';
 require_once __DIR__ . '/classes/LmnMcpMasker.php';
+require_once __DIR__ . '/classes/LmnMcpPiiGuard.php';
 require_once __DIR__ . '/classes/LmnMcpDb.php';
 require_once __DIR__ . '/classes/LmnMcpTools.php';
 require_once __DIR__ . '/classes/LmnMcpServer.php';
@@ -30,7 +31,7 @@ class Lmn_Mcp extends Module
     {
         $this->name = 'lmn_mcp';
         $this->tab = 'administration';
-        $this->version = '0.2.0';
+        $this->version = '0.3.0';
         $this->author = 'Roman Pospíšilík';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -213,8 +214,8 @@ class Lmn_Mcp extends Module
             }
         }
         $columns = (string) Tools::getValue('LMN_MCP_MASK_COLUMNS');
-        if (!preg_match('/^[A-Za-z0-9_*,\s]*$/', $columns)) {
-            $errors[] = $this->l('Masked columns may contain only letters, digits, underscores, asterisks and commas.');
+        if (!preg_match('/^[A-Za-z0-9_*.,\s]*$/', $columns)) {
+            $errors[] = $this->l('Masked columns may contain only letters, digits, underscores, asterisks, dots and commas.');
         }
         $roUser = trim((string) Tools::getValue('LMN_MCP_RO_USER'));
         $roPass = (string) Tools::getValue('LMN_MCP_RO_PASS');

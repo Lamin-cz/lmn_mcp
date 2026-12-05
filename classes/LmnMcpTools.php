@@ -99,7 +99,7 @@ class LmnMcpTools
             [
                 'name' => 'sql_select',
                 'title' => 'Read-only SQL on the live database',
-                'description' => 'Runs ONE read-only statement (SELECT, WITH, SHOW, DESCRIBE, EXPLAIN) on the LIVE production database. Table prefix is "' . $p . '". Writes are rejected by the server. Personal data columns and secret configuration values are masked. Results above "limit" are cut and flagged truncated=true. Keep queries selective (use WHERE/LIMIT, avoid full scans of large tables such as ' . $p . 'connections or ' . $p . 'guest). To change data, write the SQL for the user instead; this connector never executes writes.',
+                'description' => 'Runs ONE read-only statement (SELECT, WITH, SHOW, DESCRIBE, EXPLAIN) on the LIVE production database. Table prefix is "' . $p . '". Writes are rejected by the server. Secret configuration values are masked. PERSONAL DATA: customer/address/employee columns (email, names, phones, addresses, customer messages, IPs... see session_info.masking) come back as [masked]; select them directly or use COUNT(), never inside CONCAT/aliases/GROUP_CONCAT/UNION/derived tables (such queries are masked or rejected). Filtering by them in WHERE/JOIN/ORDER BY works. Results above "limit" are cut and flagged truncated=true. Keep queries selective (use WHERE/LIMIT, avoid full scans of large tables such as ' . $p . 'connections or ' . $p . 'guest). To change data, write the SQL for the user instead; this connector never executes writes.',
                 'inputSchema' => [
                     'type' => 'object',
                     'properties' => [
@@ -192,7 +192,7 @@ class LmnMcpTools
             [
                 'name' => 'log_read',
                 'title' => 'Read log file',
-                'description' => 'Returns the last lines of a log file from logs_list, optionally only lines matching "grep". E-mail addresses are masked.',
+                'description' => 'Returns the last lines of a log file from logs_list, optionally only lines matching "grep". E-mail and IP addresses are masked.',
                 'inputSchema' => [
                     'type' => 'object',
                     'properties' => [
@@ -321,24 +321,30 @@ class LmnMcpTools
 
         $start = microtime(true);
         try {
+            // Personal data must not leave under another name (alias, CONCAT, UNION...).
+            $checked = LmnMcpSqlGuard::validate($query);
+            $guard = new LmnMcpPiiGuard($this->masker, _DB_PREFIX_);
+            $pii = $guard->analyze($checked['sql']);
             $result = $this->db()->runUserQuery($query, $limit);
         } catch (LmnMcpSqlException $e) {
             throw new LmnMcpToolException('Rejected: ' . $e->getMessage());
         } catch (PDOException $e) {
             $msg = LmnMcpDb::isTimeout($e) ? 'Query exceeded the time limit of ' . $this->timeout . ' s. Make it more selective.' : $e->getMessage();
-            throw new LmnMcpToolException('Database error: ' . $msg);
+            // Server messages can quote values ("Truncated incorrect ... value: '...'").
+            throw new LmnMcpToolException('Database error: ' . $this->masker->maskText($msg));
         }
         $ms = (int) round((microtime(true) - $start) * 1000);
 
+        // Mask first, shorten after: a cut-off e-mail would no longer match the pattern.
+        list($masked, $maskedColumns) = $this->masker->maskRows($result['columns'], $result['rows'], $pii['mask_indexes'], $pii['tables']);
         $rows = [];
         $shortened = 0;
-        foreach ($result['rows'] as $row) {
+        foreach ($masked as $row) {
             foreach ($row as $i => $value) {
                 $row[$i] = $this->normalizeValue($value, $maxLen, $shortened);
             }
             $rows[] = $row;
         }
-        list($rows, $maskedColumns) = $this->masker->maskRows($result['columns'], $rows);
 
         $data = [
             'columns' => $result['columns'],
@@ -581,7 +587,7 @@ class LmnMcpTools
 
         list($found, $scanned, $reachedStart) = $this->tail($path, $lines, $grep, $isRegex);
         foreach ($found as $i => $line) {
-            $found[$i] = $this->masker->maskText($line);
+            $found[$i] = $this->masker->maskText($line, true);
         }
 
         return ['data' => [
@@ -613,7 +619,7 @@ class LmnMcpTools
             $params
         );
         foreach ($rows as &$row) {
-            $row['message'] = $this->masker->maskText($row['message']);
+            $row['message'] = $this->masker->maskText($row['message'], true);
         }
         unset($row);
 

@@ -70,11 +70,17 @@ Konektor **nikdy neprovádí zápis do databáze**. Zápisy hlídá několik vrs
 4. **Volitelný samostatný MySQL uživatel jen s právem SELECT** (doporučeno). Návod je přímo v administraci modulu.
 5. **Kontrola SQL**: jen jeden příkaz, žádné `INTO OUTFILE`, `SLEEP`, `LOAD_FILE`, `FOR UPDATE` ani spustitelné komentáře `/*! */`.
 6. **Timeout dotazu** (výchozí 10 s) a **limit řádků**. U SELECT se limit aplikuje přímo na serveru.
-7. **Maskování**:
-   - osobních údajů podle názvu sloupce a e-mailových adres podle hodnoty,
-   - tajných hodnot v konfiguraci (klíče, hesla, tokeny).
+7. **Anonymizace osobních údajů** (výchozí stav: zapnuto):
+   - **Sloupce s osobními údaji** (e-mail, jména, telefony, adresy, IP, zprávy zákazníků, poznámky…) se vrací jako `[masked]`. Pravidlo lze omezit na tabulku, např. `customer_message.message`, takže `ps_log.message` zůstane čitelný.
+   - **Kontrola SQL** hlídá, aby osobní údaje neodešly pod jiným názvem:
+     - alias, `CONCAT`, `GROUP_CONCAT` nebo `JSON_OBJECT` v hlavním SELECTu se zamaskuje,
+     - totéž v poddotazu, odvozené tabulce, CTE nebo `UNION` se odmítne.
 
-   Je to filtr kvůli soukromí, ne bezpečnostní hranice (alias sloupce ho obejde).
+     Filtrovat a řadit podle osobních sloupců (`WHERE`, `JOIN`, `ORDER BY`) a počítat je přes `COUNT()` jde normálně.
+   - **E-mailové adresy** se maskují podle hodnoty všude, **IP adresy** navíc v logech. Chybové hlášky databáze se maskují také.
+   - **Tajné hodnoty v konfiguraci** (klíče, hesla, tokeny) se maskují.
+
+   Je to ochrana soukromí proti běžnému použití, ne neprolomitelná hranice: podmínkou ve `WHERE` lze hodnotu zjistit pokusy. Tvrdou hranici zajistí samostatný MySQL uživatel bez práva SELECT na osobní sloupce.
 8. **HTTPS povinně**: vypínejte jen pro lokální Docker.
 9. **Další ochrany**:
    - volitelný whitelist IP adres (i rozsahy CIDR),

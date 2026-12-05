@@ -124,7 +124,7 @@
         <label class="control-label col-lg-3">{l s='Masked columns' mod='lmn_mcp'}</label>
         <div class="col-lg-9">
           <textarea name="LMN_MCP_MASK_COLUMNS" rows="3" class="form-control">{$lmn.settings.LMN_MCP_MASK_COLUMNS|escape:'htmlall':'UTF-8'}</textarea>
-          <p class="help-block">{l s='Comma separated column names, * wildcard allowed (e.g. *_email).' mod='lmn_mcp'}</p>
+          <p class="help-block">{l s='Comma separated column names, * wildcard allowed (e.g. *_email). Limit a name to one table with table.column, table without prefix (e.g. customer_message.message).' mod='lmn_mcp'}</p>
         </div>
       </div>
 

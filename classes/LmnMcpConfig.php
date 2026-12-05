@@ -14,7 +14,10 @@ if (!defined('_PS_VERSION_')) {
  */
 class LmnMcpConfig
 {
-    const DEFAULT_MASK_COLUMNS = 'email,passwd,password,secure_key,reset_password_token,phone,phone_mobile,address1,address2,postcode,firstname,lastname,company,vat_number,dni,siret,ape,birthday,ip_address,ip_registration_newsletter,api_key,token,secret';
+    const DEFAULT_MASK_COLUMNS = 'email,passwd,password,secure_key,reset_password_token,phone,phone_mobile,address1,address2,postcode,firstname,lastname,company,vat_number,dni,siret,ape,birthday,ip_address,ip_registration_newsletter,api_key,token,secret,customer_email,address.city,address.other,customer.note,customer.website,orders.note,order_invoice.note,customer_message.message,customer_message.user_agent,message.message';
+
+    /** Entries added to DEFAULT_MASK_COLUMNS in 0.3.0 (merged into existing settings on upgrade). */
+    const MASK_COLUMNS_0_3_0 = 'customer_email,address.city,address.other,customer.note,customer.website,orders.note,order_invoice.note,customer_message.message,customer_message.user_agent,message.message';
 
     /** Hard cap for one session window, in minutes. */
     const MAX_DURATION = 480;

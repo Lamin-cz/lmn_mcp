@@ -70,11 +70,17 @@ The connector **never writes to the database**. Several layers guard against wri
 4. **Optional separate MySQL user with SELECT privilege only** (recommended). Instructions are right in the module's back office page.
 5. **SQL check**: a single statement only, no `INTO OUTFILE`, `SLEEP`, `LOAD_FILE`, `FOR UPDATE` or executable `/*! */` comments.
 6. **Query timeout** (10 s by default) and **row limit**. For SELECT the limit is applied on the server.
-7. **Masking**:
-   - personal data by column name and e-mail addresses by value,
-   - secret configuration values (keys, passwords, tokens).
+7. **Personal data anonymisation** (on by default):
+   - **Personal data columns** (e-mail, names, phones, addresses, IPs, customer messages, notes…) come back as `[masked]`. A rule can be limited to one table, e.g. `customer_message.message`, so `ps_log.message` stays readable.
+   - **An SQL check** makes sure personal data cannot leave under another name:
+     - an alias, `CONCAT`, `GROUP_CONCAT` or `JSON_OBJECT` in the main SELECT is masked,
+     - the same inside a sub-query, derived table, CTE or `UNION` is rejected.
 
-   This is a privacy filter, not a security boundary (a column alias bypasses it).
+     Filtering and sorting by personal columns (`WHERE`, `JOIN`, `ORDER BY`) and counting them with `COUNT()` work normally.
+   - **E-mail addresses** are masked by value everywhere, **IP addresses** additionally in logs. Database error messages are masked too.
+   - **Secret configuration values** (keys, passwords, tokens) are masked.
+
+   This protects privacy in normal use; it is not an unbreakable boundary: a `WHERE` condition can reveal a value by trial and error. A separate MySQL user without SELECT on the personal columns provides a hard boundary.
 8. **HTTPS required**: turn it off only for local Docker.
 9. **Other protections**:
    - optional IP whitelist (CIDR ranges supported),
