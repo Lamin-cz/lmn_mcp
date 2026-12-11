@@ -1,0 +1,51 @@
+name: Release
+
+# Pushing a tag like v0.3.1 builds lmn_mcp-0.3.1.zip (top-level folder lmn_mcp/,
+# installable via PrestaShop "Upload a module") and attaches it to the GitHub release.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check tag matches module version
+        id: ver
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          MODULE=$(sed -n "s/.*\$this->version *= *'\([^']*\)'.*/\1/p" lmn_mcp.php | head -n1)
+          echo "tag=$TAG module=$MODULE"
+          if [ "$TAG" != "$MODULE" ]; then
+            echo "::error::Tag v$TAG does not match \$this->version '$MODULE' in lmn_mcp.php"
+            exit 1
+          fi
+          echo "version=$TAG" >> "$GITHUB_OUTPUT"
+
+      - name: Build module ZIP
+        run: |
+          ZIP="lmn_mcp-${{ steps.ver.outputs.version }}.zip"
+          # Files marked export-ignore in .gitattributes are left out.
+          git archive --format=zip --prefix=lmn_mcp/ -o "$ZIP" "$GITHUB_REF_NAME"
+          unzip -l "$ZIP"
+          unzip -l "$ZIP" | grep -q ' lmn_mcp/lmn_mcp.php$' || { echo "::error::lmn_mcp/lmn_mcp.php missing in ZIP"; exit 1; }
+
+      - name: Create or update GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ZIP="lmn_mcp-${{ steps.ver.outputs.version }}.zip"
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" "$ZIP" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" "$ZIP" \
+              --title "lmn_mcp ${{ steps.ver.outputs.version }}" \
+              --generate-notes
+          fi

@@ -1,0 +1,9 @@
+# Normalise line endings in the repository
+* text=auto eol=lf
+*.png binary
+*.zip binary
+
+# Not part of the installable module ZIP (git archive)
+.gitattributes export-ignore
+.gitignore     export-ignore
+.github        export-ignore
