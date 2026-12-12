@@ -36,6 +36,18 @@ class LmnMcpConfig
             'LMN_MCP_RATE_LIMIT' => 120,
             'LMN_MCP_RO_USER' => '',
             'LMN_MCP_RO_PASS' => '',
+            // Phase 2: write proposals approved in the back office
+            'LMN_MCP_ALLOW_WRITES' => 0,
+            'LMN_MCP_WRITE_MAX_ROWS' => 1000,
+            // Phase 3: database dump for a local copy
+            'LMN_MCP_ALLOW_DUMP' => 0,
+            // Phase 4: module ZIP uploads approved in the back office
+            'LMN_MCP_MODULE_INSTALL' => 0,
+            'LMN_MCP_MODULE_UPGRADE' => 0,
+            'LMN_MCP_MODULE_PATTERN' => '',
+            // Reading module / theme / override files
+            'LMN_MCP_ALLOW_FILES' => 1,
+            'LMN_MCP_TICKETS' => '',
             'LMN_MCP_TOKEN_HASH' => '',
             'LMN_MCP_TOKEN_HINT' => '',
             'LMN_MCP_EXPIRES' => 0,
@@ -84,6 +96,37 @@ class LmnMcpConfig
         }
 
         return true;
+    }
+
+    /**
+     * Module name patterns allowed for uploads ("*" wildcard); empty list = any module.
+     *
+     * @return string[]
+     */
+    public static function modulePatterns()
+    {
+        $parts = preg_split('/[\s,;]+/', strtolower((string) self::get('LMN_MCP_MODULE_PATTERN')), -1, PREG_SPLIT_NO_EMPTY);
+
+        return $parts ?: [];
+    }
+
+    public static function moduleAllowed($name)
+    {
+        $name = strtolower((string) $name);
+        if ($name === 'lmn_mcp') {
+            return false; // the connector never replaces itself
+        }
+        $patterns = self::modulePatterns();
+        if (!$patterns) {
+            return true;
+        }
+        foreach ($patterns as $pattern) {
+            if ($pattern === $name || fnmatch($pattern, $name)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

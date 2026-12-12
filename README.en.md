@@ -2,7 +2,7 @@
 
 [Čeština](README.md) | **English**
 
-A PrestaShop module that gives an AI assistant (Claude Code and other MCP clients) **read-only** access to the shop for a limited time: queries against the live database, logs, modules, hooks, overrides and cache clearing.
+A PrestaShop module that gives an AI assistant (Claude Code and other MCP clients) **read-only** access to the shop for a limited time: queries against the live database, logs, modules, hooks, overrides and cache clearing. Optionally the assistant can propose a data change or a new module version, which is carried out only after you approve it in the back office.
 
 It speaks the standard **MCP (Model Context Protocol)** over HTTP, so a single `claude mcp add` command in Claude Code is enough to make the tools available.
 
@@ -50,6 +50,12 @@ Alternatively, put a `.mcp.json` in the project repository. The token is read fr
 | `logs_list` / `log_read` | tail of a log with a filter (`var/logs`, `app/logs`, `log/`, PHP error log) |
 | `ps_logs` | the `ps_log` table |
 | `cache_clear` | Smarty, Symfony, media, XML or all caches (the only operation that changes anything) |
+| `change_propose` / `change_list` | proposes an INSERT/UPDATE/DELETE: it is only dry-run and waits for approval in the back office; state of proposals |
+| `db_dump_url` | one-time link to a database dump for local Docker (anonymised) |
+| `module_upload_url` / `module_upload_list` | uploads a module ZIP; installed or upgraded only after approval in the back office |
+| `files_list` / `file_read` | files of modules, themes and overrides; `git_sha1` to compare with a repository |
+
+The tools of the second to fourth group are offered to the client only when the feature is switched on in the settings (see [Extensions](#extensions)).
 
 ## Back office indicator
 
@@ -62,7 +68,7 @@ While a session is active, a pulsing **MCP** badge appears in the back office he
 
 ## Security
 
-The connector **never writes to the database**. Several layers guard against writes:
+The connector **never writes to the database itself**. A write proposed through `change_propose` is carried out by an employee in the back office (see [Extensions](#extensions)). Several layers guard the reads:
 
 1. **Time window**: 30 minutes by default, 8 hours at most, with Extend and Deactivate now buttons. Outside the window the endpoint refuses every request.
 2. **Token**: 256 bits, new on every activation. Only its SHA-256 hash is stored in the DB.
@@ -86,16 +92,60 @@ The connector **never writes to the database**. Several layers guard against wri
    - optional IP whitelist (CIDR ranges supported),
    - rate limit per minute,
    - requests from browsers are refused (`Origin` header).
-10. **Audit log** of all calls in the back office, kept for 30 days.
+10. **Audit log** of all calls in the back office, kept for 30 days. It also records dump downloads, module uploads and every approval, rejection and undo.
+11. **One-time links** for the dump and module upload: valid for 10 minutes, once, and only while a session is active. A new token or deactivation cancels them. The MCP token never appears in a URL.
 
 The endpoint bypasses `FrontController::init()`. API calls therefore create no cookies, carts or visitors, and maintenance mode does not block them.
 
-## Roadmap
+## Extensions
 
-- **Phase 2 – write proposals**: the assistant sends SQL with a description and the module dry-runs it in a transaction with ROLLBACK to get the exact number of affected rows. The user approves it **in the back office only**, and a backup of the affected rows is saved before execution for "undo".
-- **Phase 3 – dump for local Docker**: a streamed dump in PHP without `mysqldump`, with profiles (structure / catalogue / full), skipping of large tables and anonymisation of personal data during export.
-- **Phase 4 – module version upload**: `lmn_*` modules only, with a diff preview, approval in the back office, automatic backup and rollback.
-- Reading module and template files on production, e.g. to compare them with the repository.
+All extensions except file reading are **off** after installation and are switched on in **Settings → Extensions**. The assistant never writes or installs anything itself: it only creates a proposal, and an employee carries it out in the back office.
+
+### Proposed data changes
+
+1. Through `change_propose` the assistant sends one INSERT, UPDATE or DELETE on one table and a description of the change.
+2. The module runs the statement in a transaction that is always rolled back. This gives the exact number of matched and changed rows and a "before / after" preview.
+3. The **Proposed data changes** panel in the back office shows the SQL, description, row counts, preview and warnings (e.g. a missing `WHERE`). You can **approve** the proposal, **dry-run it again** or **reject** it.
+4. On approval the affected rows are backed up first and the statement is executed, in the same transaction. If the number of rows has changed in the meantime, nothing is executed and the proposal waits for a new approval.
+5. **Undo** restores an executed change from the backup (UPDATE and DELETE by primary key, INSERT by deleting the inserted rows).
+
+Limits:
+- InnoDB tables without triggers only; otherwise the change cannot be tried out safely.
+- UPDATE and DELETE without JOINs (filter by other tables with a sub-query in `WHERE`). `REPLACE`, `ON DUPLICATE KEY UPDATE` and schema changes are not supported.
+- Undo needs a primary key, and for INSERT an auto-increment key. When undo is not possible, the proposal says so in the back office.
+- Row limit per change (1000 by default). The connector's own tables and `LMN_MCP_*` settings cannot be changed.
+- Writes use the shop's database user on a separate connection with a short lock wait (5 s).
+
+### Dump for local Docker
+
+`db_dump_url` returns a one-time link valid for 10 minutes and a `curl` command the assistant uses to download a gzipped SQL dump. The same dump can be downloaded in the back office in the **Database dump for a local copy** panel.
+
+- **Profiles:** `structure` (tables only), `catalog` (no customers, orders, carts or messages), `full` (everything except logs and statistics).
+- **Anonymisation during export**, so personal data never leave the server:
+  - masked columns get substitute values of the right type,
+  - e-mails in any text become `anon@example.invalid`,
+  - secret configuration values are emptied,
+  - customers and employees get the e-mail `customer<ID>@example.invalid` / `employee<ID>@example.invalid` and a shared password written in the dump header.
+
+  Over MCP the anonymisation follows the masking setting and the assistant cannot switch it off.
+- **Options:** leave out the data of chosen tables, table size limit, local domain (`local_domain`: rewrites the shop domain, turns SSL off and optionally e-mails).
+- The dump reads through the read-only connection in one consistent snapshot and needs neither `mysqldump` nor a shell.
+
+### Module upload
+
+In the settings you separately allow **installing new modules** and **upgrading installed modules**. Optionally you limit which modules this applies to (e.g. `lmn_*, mymodule`); an empty field means any module. The connector never replaces itself.
+
+1. `module_upload_url` returns a one-time link and a `curl` command the assistant uses to upload the ZIP. The ZIP must contain one folder named after the module (e.g. `git archive --prefix=mymodule/ -o mymodule.zip HEAD`).
+2. The module checks the ZIP structure (paths, symlinks, size, main file) and stores it outside `modules/` in `var/lmn_mcp/`. Nothing is extracted yet.
+3. The **Module uploads** panel in the back office shows the versions, the lists of new and changed files and a **diff** against the files on the server.
+4. On approval the current module folder is backed up to a ZIP, the files are replaced, and in the next request the module is installed or its upgrade scripts (`upgrade/upgrade-X.Y.Z.php`) run.
+5. **Roll back** restores the files from the backup and the previous version number, or uninstalls a newly installed module. Database changes made by install and upgrade scripts are not reverted.
+
+Files that exist on the server but not in the ZIP are kept (as with an upload through the Module Manager).
+
+### Reading files
+
+`files_list` and `file_read` read text files in `modules/`, `themes/` and `override/`. `files_list` can return `git_sha1` (the same as `git hash-object`), so the assistant can compare production with the repository without reading the contents. Configuration files, `.env`, keys and certificates cannot be read, and a path cannot leave the allowed folder (not even through a symlink).
 
 ## License
 

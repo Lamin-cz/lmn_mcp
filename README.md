@@ -2,7 +2,7 @@
 
 **Čeština** | [English](README.en.md)
 
-Modul pro PrestaShop, který na omezenou dobu zpřístupní obchod AI asistentovi (Claude Code a další MCP klienti) **jen pro čtení**: dotazy do živé databáze, logy, moduly, hooky, overrides a mazání cache.
+Modul pro PrestaShop, který na omezenou dobu zpřístupní obchod AI asistentovi (Claude Code a další MCP klienti) **jen pro čtení**: dotazy do živé databáze, logy, moduly, hooky, overrides a mazání cache. Volitelně umí asistent navrhnout změnu dat nebo novou verzi modulu. Provede se ale až po vašem schválení v administraci.
 
 Komunikuje přes standardní **MCP (Model Context Protocol)** po HTTP, takže v Claude Code stačí jeden příkaz `claude mcp add` a nástroje jsou rovnou k dispozici.
 
@@ -50,6 +50,12 @@ Druhá možnost je `.mcp.json` v repozitáři projektu, kde se token čte z prom
 | `logs_list` / `log_read` | konec logu s filtrem (`var/logs`, `app/logs`, `log/`, PHP error log) |
 | `ps_logs` | tabulka `ps_log` |
 | `cache_clear` | cache Smarty, Symfony, media, XML nebo vše (jediná operace, která něco mění) |
+| `change_propose` / `change_list` | návrh INSERT/UPDATE/DELETE: spustí se jen nanečisto a čeká na schválení v administraci; stav návrhů |
+| `db_dump_url` | jednorázový odkaz na dump databáze pro lokální Docker (anonymizovaný) |
+| `module_upload_url` / `module_upload_list` | nahrání ZIPu modulu; instalace nebo upgrade až po schválení v administraci |
+| `files_list` / `file_read` | soubory modulů, šablon a overrides; `git_sha1` pro porovnání s repozitářem |
+
+Nástroje druhé až čtvrté skupiny se klientovi nabízejí jen tehdy, když je funkce zapnutá v nastavení (viz [Rozšíření](#rozšíření)).
 
 ## Ukazatel v administraci
 
@@ -62,7 +68,7 @@ Když je relace aktivní, je v horní liště administrace vedle vyhledávání 
 
 ## Bezpečnost
 
-Konektor **nikdy neprovádí zápis do databáze**. Zápisy hlídá několik vrstev:
+Konektor **sám nikdy nezapisuje do databáze**. Zápis navržený přes `change_propose` provede až zaměstnanec v administraci (viz [Rozšíření](#rozšíření)). Čtení hlídá několik vrstev:
 
 1. **Časové okno**: výchozí délka 30 minut, maximum 8 hodin, tlačítka Prodloužit a Ihned deaktivovat. Mimo okno endpoint odmítá všechny požadavky.
 2. **Token**: 256 bitů, při každé aktivaci nový. V DB je uložen jen jeho SHA-256 hash.
@@ -86,16 +92,60 @@ Konektor **nikdy neprovádí zápis do databáze**. Zápisy hlídá několik vrs
    - volitelný whitelist IP adres (i rozsahy CIDR),
    - limit požadavků za minutu,
    - odmítání požadavků z prohlížeče (hlavička `Origin`).
-10. **Auditní log** všech volání v administraci, uchovávaný 30 dní.
+10. **Auditní log** všech volání v administraci, uchovávaný 30 dní. Zaznamenává i stažení dumpu, nahrání modulu a každé schválení, zamítnutí a vrácení zpět.
+11. **Jednorázové odkazy** pro dump a nahrání modulu: platí 10 minut, jen jednou a jen během aktivní relace. Nový token nebo deaktivace je zruší. MCP token se v URL nikdy neobjeví.
 
 Endpoint obchází `FrontController::init()`. API volání proto nevytváří cookies, košíky ani návštěvníky a neblokuje je režim údržby.
 
-## Plán dalších fází
+## Rozšíření
 
-- **Fáze 2 – návrhy zápisů**: asistent pošle SQL s popisem a modul ho spustí nanečisto v transakci s ROLLBACK, aby zjistil přesný počet řádků. Uživatel ho schválí **jen v administraci** a před provedením se uloží záloha dotčených řádků pro „undo“.
-- **Fáze 3 – dump pro lokální Docker**: streamovaný dump v PHP bez `mysqldump`, profily (struktura / katalog / plný), vynechání velkých tabulek a anonymizace osobních údajů už při exportu.
-- **Fáze 4 – nahrání verze modulu**: jen moduly `lmn_*`, ukázka diffu, schválení v administraci, automatická záloha a rollback.
-- Čtení souborů modulů a šablon na produkci, např. pro porovnání s repozitářem.
+Všechna rozšíření kromě čtení souborů jsou po instalaci **vypnutá** a zapínají se v **Nastavení → Rozšíření**. Asistent sám nic nezapisuje ani neinstaluje: vytvoří jen návrh a provede ho až zaměstnanec v administraci.
+
+### Navržené změny dat
+
+1. Asistent pošle přes `change_propose` jeden příkaz INSERT, UPDATE nebo DELETE nad jednou tabulkou a popis změny.
+2. Modul příkaz spustí v transakci, kterou vždy vrátí (ROLLBACK). Zjistí tak přesný počet nalezených a změněných řádků a připraví náhled „před / po“.
+3. V administraci se v panelu **Navržené změny dat** zobrazí SQL, popis, počty řádků, náhled a varování (např. chybějící `WHERE`). Návrh můžete **schválit**, **znovu spustit nanečisto** nebo **zamítnout**.
+4. Po schválení se ve stejné transakci nejdřív zazálohují dotčené řádky a pak se příkaz provede. Pokud se mezitím změnil počet řádků, nic se neprovede a návrh čeká na nové schválení.
+5. Provedenou změnu lze tlačítkem **Vrátit zpět** obnovit ze zálohy (UPDATE a DELETE podle primárního klíče, INSERT smazáním vložených řádků).
+
+Omezení:
+- Jen tabulky InnoDB bez triggerů, jinak nejde změnu bezpečně vyzkoušet.
+- UPDATE a DELETE bez JOINů (filtr přes jiné tabulky jde poddotazem ve `WHERE`). Nepodporuje se `REPLACE`, `ON DUPLICATE KEY UPDATE` ani změny struktury.
+- Vrácení zpět vyžaduje primární klíč; u INSERT navíc auto-increment klíč. Když to nejde, administrace to u návrhu ukáže.
+- Limit řádků na jednu změnu (výchozí 1000). Tabulky konektoru a nastavení `LMN_MCP_*` měnit nelze.
+- Zápisy používají databázového uživatele obchodu na samostatném spojení s krátkým čekáním na zámky (5 s).
+
+### Dump pro lokální Docker
+
+`db_dump_url` vrátí jednorázový odkaz platný 10 minut a příkaz `curl`, kterým si asistent stáhne gzipovaný SQL dump. Stejný dump jde stáhnout i v administraci v panelu **Dump databáze pro lokální kopii**.
+
+- **Profily:** `structure` (jen tabulky), `catalog` (bez zákazníků, objednávek, košíků a zpráv), `full` (vše kromě logů a statistik).
+- **Anonymizace přímo při exportu**, takže osobní údaje vůbec neopustí server:
+  - maskované sloupce dostanou náhradní hodnoty správného typu,
+  - e-maily v libovolném textu se nahradí `anon@example.invalid`,
+  - tajné hodnoty v konfiguraci se vyprázdní,
+  - zákazníci a zaměstnanci dostanou e-mail `customer<ID>@example.invalid` / `employee<ID>@example.invalid` a společné heslo, které je v hlavičce dumpu.
+
+  Přes MCP se anonymizace řídí nastavením maskování a asistent ji vypnout nemůže.
+- **Volby:** vynechání dat vybraných tabulek, limit velikosti tabulky, lokální doména (`local_domain`: přepíše doménu obchodu, vypne SSL a volitelně e-maily).
+- Dump čte přes spojení jen pro čtení v jednom konzistentním snapshotu a nepotřebuje `mysqldump` ani shell.
+
+### Nahrání modulu
+
+V nastavení zvlášť povolíte **instalaci nových modulů** a **upgrade nainstalovaných modulů**. Volitelně omezíte, kterých modulů se to týká (např. `lmn_*, mujmodul`). Prázdné pole znamená jakýkoli modul. Konektor nikdy nepřepíše sám sebe.
+
+1. `module_upload_url` vrátí jednorázový odkaz a příkaz `curl`, kterým asistent nahraje ZIP. ZIP musí mít jednu složku pojmenovanou podle modulu (např. `git archive --prefix=mujmodul/ -o mujmodul.zip HEAD`).
+2. Modul zkontroluje strukturu ZIPu (cesty, symlinky, velikost, hlavní soubor) a uloží ho mimo `modules/` do `var/lmn_mcp/`. Nic se zatím nerozbaluje.
+3. V administraci v panelu **Nahrané moduly** uvidíte verze, seznam nových a změněných souborů a **diff** proti souborům na serveru.
+4. Po schválení se aktuální složka modulu zazálohuje do ZIPu, soubory se přepíšou a v dalším požadavku se modul nainstaluje nebo se spustí jeho upgrade skripty (`upgrade/upgrade-X.Y.Z.php`).
+5. Tlačítko **Vrátit zpět** obnoví soubory ze zálohy a původní číslo verze. Nový modul odinstaluje. Změny databáze z instalačních a upgrade skriptů se nevracejí.
+
+Soubory, které na serveru jsou, ale v ZIPu ne, zůstávají (stejně jako u nahrání přes Správce modulů).
+
+### Čtení souborů
+
+`files_list` a `file_read` čtou textové soubory ve složkách `modules/`, `themes/` a `override/`. `files_list` umí vrátit `git_sha1` (stejný jako `git hash-object`), takže asistent porovná produkci s repozitářem bez čtení obsahu. Konfigurační soubory, `.env`, klíče a certifikáty číst nelze a cesta nesmí opustit povolenou složku (ani přes symlink).
 
 ## Licence
 

@@ -84,7 +84,7 @@ class LmnMcpServer
                 return self::result($id, new stdClass());
 
             case 'tools/list':
-                return self::result($id, ['tools' => $this->tools->definitions()]);
+                return self::result($id, ['tools' => $this->tools->enabledDefinitions()]);
 
             case 'tools/call':
                 return $this->callTool($id, $params);
@@ -135,10 +135,21 @@ class LmnMcpServer
 
     private function instructions()
     {
-        return 'Connector to a LIVE PrestaShop ' . _PS_VERSION_ . ' shop (table prefix "' . _DB_PREFIX_ . '"). '
-            . 'Start with session_info. Everything is read-only except cache_clear. '
-            . 'Never try to change data through this connector: when a change is needed, give the user the exact SQL, '
-            . 'explain what it does and how many rows it affects (verify with a SELECT COUNT(*) first). '
+        $features = LmnMcpTools::features();
+        $text = 'Connector to a LIVE PrestaShop ' . _PS_VERSION_ . ' shop (table prefix "' . _DB_PREFIX_ . '"). '
+            . 'Start with session_info. Everything is read-only except cache_clear. ';
+        if ($features['changes']) {
+            $text .= 'To change data, use change_propose: it only dry-runs the statement and stores it; the user approves it in the back office. '
+                . 'Check selectivity with sql_select first and describe the change clearly. ';
+        } else {
+            $text .= 'Never try to change data through this connector: when a change is needed, give the user the exact SQL, '
+                . 'explain what it does and how many rows it affects (verify with a SELECT COUNT(*) first). ';
+        }
+        if ($features['modules']) {
+            $text .= 'New module versions can be uploaded with module_upload_url; the user reviews the diff and approves the install/upgrade in the back office. ';
+        }
+
+        return $text
             . 'Personal data and secrets are masked on purpose; do not try to work around the masking. '
             . 'The session expires at ' . date('c', LmnMcpSession::expiresAt()) . '.';
     }

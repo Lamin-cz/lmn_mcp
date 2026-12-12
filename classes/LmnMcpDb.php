@@ -101,6 +101,28 @@ class LmnMcpDb
         return $dsn . ';host=' . $host . ($port ? ';port=' . $port : '');
     }
 
+    /**
+     * Raw connection (still read-only), for streaming the dump.
+     *
+     * @return PDO
+     */
+    public function pdo()
+    {
+        return $this->pdo;
+    }
+
+    /** A dump reads whole tables: lift the per-statement time limit for this connection. */
+    public function disableTimeout()
+    {
+        foreach (['SET SESSION max_execution_time = 0', 'SET SESSION max_statement_time = 0'] as $sql) {
+            try {
+                $this->pdo->exec($sql);
+            } catch (PDOException $e) {
+                // not supported by this server
+            }
+        }
+    }
+
     public function safety()
     {
         return [

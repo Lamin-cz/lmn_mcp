@@ -22,6 +22,13 @@ require_once __DIR__ . '/classes/LmnMcpDb.php';
 require_once __DIR__ . '/classes/LmnMcpTools.php';
 require_once __DIR__ . '/classes/LmnMcpServer.php';
 require_once __DIR__ . '/classes/LmnMcpHttp.php';
+require_once __DIR__ . '/classes/LmnMcpTicket.php';
+require_once __DIR__ . '/classes/LmnMcpWriteGuard.php';
+require_once __DIR__ . '/classes/LmnMcpChanges.php';
+require_once __DIR__ . '/classes/LmnMcpDump.php';
+require_once __DIR__ . '/classes/LmnMcpDiff.php';
+require_once __DIR__ . '/classes/LmnMcpModules.php';
+require_once __DIR__ . '/classes/LmnMcpFiles.php';
 
 class Lmn_Mcp extends Module
 {
@@ -31,7 +38,7 @@ class Lmn_Mcp extends Module
     {
         $this->name = 'lmn_mcp';
         $this->tab = 'administration';
-        $this->version = '0.3.0';
+        $this->version = '0.4.0';
         $this->author = 'Roman Pospíšilík';
         $this->need_instance = 0;
         $this->bootstrap = true;
@@ -54,6 +61,8 @@ class Lmn_Mcp extends Module
 
         return parent::install()
             && LmnMcpAudit::install()
+            && LmnMcpChanges::install()
+            && LmnMcpModules::install()
             && LmnMcpConfig::installDefaults()
             && $this->installStatusTab()
             && $this->registerHook('displayBackOfficeHeader');
@@ -63,6 +72,8 @@ class Lmn_Mcp extends Module
     {
         return $this->uninstallStatusTab()
             && LmnMcpAudit::uninstall()
+            && LmnMcpChanges::uninstall()
+            && LmnMcpModules::uninstall()
             && LmnMcpConfig::uninstall()
             && parent::uninstall();
     }
@@ -177,8 +188,65 @@ class Lmn_Mcp extends Module
     {
         $output = '';
         $newToken = null;
+        $idEmployee = (int) $this->context->employee->id;
 
-        if (Tools::isSubmit('submitLmnMcpActivate')) {
+        if (Tools::isSubmit('submitLmnMcpDump')) {
+            $this->downloadDump(); // streams the file and exits
+        }
+
+        // Second step of a module upload: a fresh request, so the new module class is loaded.
+        $finish = LmnMcpModules::get((int) Tools::getValue('lmnMcpFinishUpload'));
+        if ($finish && $finish['status'] === 'files_replaced') { // not again on a page reload
+            $res = LmnMcpModules::finish((int) $finish['id_lmn_mcp_upload']);
+            $output .= $res['ok']
+                ? $this->displayConfirmation($this->l('Module updated.') . ' ' . htmlspecialchars($res['message']))
+                : $this->displayError($this->l('Module installation/upgrade failed. You can roll it back below.') . ' ' . htmlspecialchars($res['message']));
+        }
+
+        if (Tools::isSubmit('submitLmnMcpChange')) {
+            $id = (int) Tools::getValue('id_change');
+            $changes = new LmnMcpChanges();
+            switch ((string) Tools::getValue('change_action')) {
+                case 'execute':
+                    $res = $changes->execute($id, $idEmployee);
+                    break;
+                case 'dryrun':
+                    $res = $changes->redryRun($id);
+                    break;
+                case 'reject':
+                    $res = LmnMcpChanges::reject($id, $idEmployee);
+                    break;
+                case 'undo':
+                    $res = $changes->undo($id, $idEmployee);
+                    break;
+                default:
+                    $res = ['ok' => false, 'message' => 'Unknown action.'];
+            }
+            LmnMcpAudit::log(Tools::getRemoteAddr(), 'admin', 'change #' . $id, null, $res['ok'] ? 'ok' : 'error', Tools::getValue('change_action') . ' by employee #' . $idEmployee . ': ' . $res['message'], 0);
+            $output .= $res['ok'] ? $this->displayConfirmation(htmlspecialchars($res['message'])) : $this->displayError(htmlspecialchars($res['message']));
+        } elseif (Tools::isSubmit('submitLmnMcpUpload')) {
+            $id = (int) Tools::getValue('id_upload');
+            $action = (string) Tools::getValue('upload_action');
+            switch ($action) {
+                case 'apply':
+                    $res = LmnMcpModules::applyFiles($id, $idEmployee);
+                    break;
+                case 'reject':
+                    $res = LmnMcpModules::reject($id, $idEmployee);
+                    break;
+                case 'rollback':
+                    $res = LmnMcpModules::rollback($id, $idEmployee);
+                    break;
+                default:
+                    $res = ['ok' => false, 'message' => 'Unknown action.'];
+            }
+            LmnMcpAudit::log(Tools::getRemoteAddr(), 'admin', 'upload #' . $id, null, $res['ok'] ? 'ok' : 'error', $action . ' by employee #' . $idEmployee . ': ' . $res['message'], 0);
+            if ($action === 'apply' && $res['ok']) {
+                Tools::redirectAdmin($this->configUrl() . '&lmnMcpFinishUpload=' . $id . '#lmn-uploads');
+            }
+            $output .= $res['ok'] ? $this->displayConfirmation(htmlspecialchars($res['message'])) : $this->displayError(htmlspecialchars($res['message']));
+        } elseif (Tools::isSubmit('submitLmnMcpActivate')) {
+            LmnMcpTicket::clear();
             $newToken = LmnMcpSession::activate((int) LmnMcpConfig::get('LMN_MCP_DURATION'));
             LmnMcpAudit::prune();
             LmnMcpAudit::log(Tools::getRemoteAddr(), 'admin', '', null, 'ok', 'Activated by employee #' . (int) $this->context->employee->id, 0);
@@ -191,6 +259,7 @@ class Lmn_Mcp extends Module
             }
         } elseif (Tools::isSubmit('submitLmnMcpDeactivate')) {
             LmnMcpSession::deactivate();
+            LmnMcpTicket::clear();
             LmnMcpAudit::log(Tools::getRemoteAddr(), 'admin', '', null, 'ok', 'Deactivated by employee #' . (int) $this->context->employee->id, 0);
             $output .= $this->displayConfirmation($this->l('Connector deactivated.'));
         } elseif (Tools::isSubmit('submitLmnMcpSettings')) {
@@ -230,9 +299,20 @@ class Lmn_Mcp extends Module
                 $errors[] = $this->l('Cannot connect with the read-only database user:') . ' ' . $e->getMessage();
             }
         }
+        $modulePattern = (string) Tools::getValue('LMN_MCP_MODULE_PATTERN');
+        if (!preg_match('/^[A-Za-z0-9_*\-,;\s]*$/', $modulePattern)) {
+            $errors[] = $this->l('Allowed modules may contain only module names, the * wildcard and commas.');
+        }
         if ($errors) {
             return $this->displayError(implode('<br>', array_map('htmlspecialchars', $errors)));
         }
+        LmnMcpConfig::set('LMN_MCP_ALLOW_WRITES', (int) (bool) Tools::getValue('LMN_MCP_ALLOW_WRITES'));
+        LmnMcpConfig::set('LMN_MCP_WRITE_MAX_ROWS', max(1, min(100000, (int) Tools::getValue('LMN_MCP_WRITE_MAX_ROWS'))));
+        LmnMcpConfig::set('LMN_MCP_ALLOW_DUMP', (int) (bool) Tools::getValue('LMN_MCP_ALLOW_DUMP'));
+        LmnMcpConfig::set('LMN_MCP_ALLOW_FILES', (int) (bool) Tools::getValue('LMN_MCP_ALLOW_FILES'));
+        LmnMcpConfig::set('LMN_MCP_MODULE_INSTALL', (int) (bool) Tools::getValue('LMN_MCP_MODULE_INSTALL'));
+        LmnMcpConfig::set('LMN_MCP_MODULE_UPGRADE', (int) (bool) Tools::getValue('LMN_MCP_MODULE_UPGRADE'));
+        LmnMcpConfig::set('LMN_MCP_MODULE_PATTERN', implode(', ', preg_split('/[\s,;]+/', strtolower($modulePattern), -1, PREG_SPLIT_NO_EMPTY)));
 
         LmnMcpConfig::set('LMN_MCP_DURATION', max(1, min(LmnMcpConfig::MAX_DURATION, (int) Tools::getValue('LMN_MCP_DURATION'))));
         LmnMcpConfig::set('LMN_MCP_IP_WHITELIST', implode(', ', preg_split('/[\s,;]+/', $ips, -1, PREG_SPLIT_NO_EMPTY)));
@@ -247,6 +327,41 @@ class Lmn_Mcp extends Module
         LmnMcpConfig::set('LMN_MCP_RO_PASS', $roUser === '' ? '' : $roPass);
 
         return $this->displayConfirmation($this->l('Settings saved.'));
+    }
+
+    /** Legacy configure URL with token (also works where AdminModules is a Symfony page). */
+    private function configUrl()
+    {
+        return $this->context->link->getAdminLink('AdminModules', false)
+            . '&configure=' . $this->name . '&tab_module=' . $this->tab . '&module_name=' . $this->name
+            . '&token=' . Tools::getAdminTokenLite('AdminModules');
+    }
+
+    /**
+     * Dump download from the back office (the employee may switch anonymisation off).
+     */
+    private function downloadDump()
+    {
+        $options = [
+            'profile' => (string) Tools::getValue('dump_profile', 'catalog'),
+            'exclude' => preg_split('/[\s,;]+/', (string) Tools::getValue('dump_exclude'), -1, PREG_SPLIT_NO_EMPTY),
+            'max_table_mb' => (int) Tools::getValue('dump_max_table_mb'),
+            'anonymize' => (bool) Tools::getValue('dump_anonymize'),
+            'local_domain' => (string) Tools::getValue('dump_local_domain'),
+            'disable_mail' => (bool) Tools::getValue('dump_disable_mail'),
+        ];
+        LmnMcpAudit::log(Tools::getRemoteAddr(), 'admin', 'dump', $options, 'ok', 'Dump downloaded by employee #' . (int) $this->context->employee->id, 0);
+        try {
+            LmnMcpDump::validateOptions($options);
+            $dump = new LmnMcpDump($options, LmnMcpMasker::fromConfig(), _DB_PREFIX_);
+            LmnMcpHttp::streamDump($dump, preg_replace('/[^a-z0-9]+/', '-', strtolower(_DB_NAME_)) . '-' . $options['profile'] . '-' . date('Ymd-His'));
+        } catch (Exception $e) {
+            if (!headers_sent()) {
+                header('Content-Type: text/plain; charset=utf-8');
+                echo 'Dump failed: ' . $e->getMessage();
+            }
+        }
+        exit;
     }
 
     private function renderPage($newToken)
@@ -269,11 +384,18 @@ class Lmn_Mcp extends Module
             $dbStatus = ['error' => $e->getMessage()];
         }
 
+        $diffUpload = null;
+        $diffs = [];
+        if ((int) Tools::getValue('lmnMcpDiff')) {
+            $diffUpload = LmnMcpModules::get((int) Tools::getValue('lmnMcpDiff'));
+            if ($diffUpload) {
+                $diffs = LmnMcpModules::diffs((int) $diffUpload['id_lmn_mcp_upload']);
+            }
+        }
+
         $this->context->smarty->assign([
             'lmn' => [
-                'form_action' => $this->context->link->getAdminLink('AdminModules', false)
-                    . '&configure=' . $this->name . '&tab_module=' . $this->tab . '&module_name=' . $this->name
-                    . '&token=' . Tools::getAdminTokenLite('AdminModules'),
+                'form_action' => $this->configUrl(),
                 'active' => LmnMcpSession::isActive(),
                 'remaining' => LmnMcpSession::remainingSeconds(),
                 'expires_at' => LmnMcpSession::isActive() ? date('Y-m-d H:i:s', LmnMcpSession::expiresAt()) : '',
@@ -298,7 +420,21 @@ class Lmn_Mcp extends Module
                     'LMN_MCP_RATE_LIMIT' => (int) LmnMcpConfig::get('LMN_MCP_RATE_LIMIT'),
                     'LMN_MCP_RO_USER' => (string) LmnMcpConfig::get('LMN_MCP_RO_USER'),
                     'has_ro_pass' => (string) LmnMcpConfig::get('LMN_MCP_RO_PASS') !== '',
+                    'LMN_MCP_ALLOW_WRITES' => (int) LmnMcpConfig::get('LMN_MCP_ALLOW_WRITES'),
+                    'LMN_MCP_WRITE_MAX_ROWS' => (int) LmnMcpConfig::get('LMN_MCP_WRITE_MAX_ROWS'),
+                    'LMN_MCP_ALLOW_DUMP' => (int) LmnMcpConfig::get('LMN_MCP_ALLOW_DUMP'),
+                    'LMN_MCP_ALLOW_FILES' => (int) LmnMcpConfig::get('LMN_MCP_ALLOW_FILES'),
+                    'LMN_MCP_MODULE_INSTALL' => (int) LmnMcpConfig::get('LMN_MCP_MODULE_INSTALL'),
+                    'LMN_MCP_MODULE_UPGRADE' => (int) LmnMcpConfig::get('LMN_MCP_MODULE_UPGRADE'),
+                    'LMN_MCP_MODULE_PATTERN' => (string) LmnMcpConfig::get('LMN_MCP_MODULE_PATTERN'),
                 ],
+                'changes' => LmnMcpChanges::latest(30),
+                'uploads' => LmnMcpModules::latest(20),
+                'diff_upload' => $diffUpload,
+                'diffs' => $diffs,
+                'storage_dir' => LmnMcpModules::storageDir(false),
+                'zip_available' => class_exists('ZipArchive'),
+                'dump_profiles' => LmnMcpDump::PROFILES,
                 'my_ip' => Tools::getRemoteAddr(),
                 'log' => LmnMcpAudit::latest(50),
                 'max_duration' => LmnMcpConfig::MAX_DURATION,

@@ -15,7 +15,9 @@ class LmnMcpToolException extends Exception
 
 /**
  * Tool definitions and implementations exposed over MCP.
- * Every tool except cache_clear is strictly read-only.
+ * Every tool is read-only except cache_clear. change_propose and module uploads
+ * only create proposals; nothing is written until an employee approves it in the
+ * back office. Optional tools are listed only when enabled in the settings.
  */
 class LmnMcpTools
 {
@@ -29,12 +31,44 @@ class LmnMcpTools
     private $masker;
     private $maxRows;
     private $timeout;
+    private $ip = '';
 
     public function __construct(LmnMcpMasker $masker, $maxRows, $timeout)
     {
         $this->masker = $masker;
         $this->maxRows = max(1, (int) $maxRows);
         $this->timeout = max(1, (int) $timeout);
+    }
+
+    public function setClientIp($ip)
+    {
+        $this->ip = (string) $ip;
+    }
+
+    /**
+     * @return array<string, bool> optional features switched on in the settings
+     */
+    public static function features()
+    {
+        return [
+            'changes' => (bool) (int) LmnMcpConfig::get('LMN_MCP_ALLOW_WRITES'),
+            'dump' => (bool) (int) LmnMcpConfig::get('LMN_MCP_ALLOW_DUMP'),
+            'modules' => LmnMcpModules::enabled(),
+            'files' => (bool) (int) LmnMcpConfig::get('LMN_MCP_ALLOW_FILES'),
+        ];
+    }
+
+    /** Feature a tool belongs to (null = always available). */
+    private static function featureOf($tool)
+    {
+        $map = [
+            'change_propose' => 'changes', 'change_list' => 'changes',
+            'db_dump_url' => 'dump',
+            'module_upload_url' => 'modules', 'module_upload_list' => 'modules',
+            'files_list' => 'files', 'file_read' => 'files',
+        ];
+
+        return isset($map[$tool]) ? $map[$tool] : null;
     }
 
     private function db()
@@ -61,14 +95,26 @@ class LmnMcpTools
             'log_read' => 'toolLogRead',
             'ps_logs' => 'toolPsLogs',
             'cache_clear' => 'toolCacheClear',
+            'change_propose' => 'toolChangePropose',
+            'change_list' => 'toolChangeList',
+            'db_dump_url' => 'toolDbDumpUrl',
+            'module_upload_url' => 'toolModuleUploadUrl',
+            'module_upload_list' => 'toolModuleUploadList',
+            'files_list' => 'toolFilesList',
+            'file_read' => 'toolFileRead',
         ];
     }
 
     public function has($name)
     {
         $map = self::map();
+        if (!is_string($name) || !isset($map[$name])) {
+            return false;
+        }
+        $feature = self::featureOf($name);
+        $features = self::features();
 
-        return is_string($name) && isset($map[$name]);
+        return $feature === null || !empty($features[$feature]);
     }
 
     /**
@@ -231,7 +277,131 @@ class LmnMcpTools
                 ],
                 'annotations' => ['readOnlyHint' => false, 'destructiveHint' => false, 'idempotentHint' => true, 'openWorldHint' => false],
             ],
+            [
+                'name' => 'change_propose',
+                'title' => 'Propose a data change (needs approval)',
+                'description' => 'Proposes ONE INSERT, UPDATE or DELETE on one table (full name with prefix "' . $p . '"). The connector runs it in a transaction that is always rolled back (dry run) to get the exact number of rows, and stores it as pending. NOTHING is changed until the user approves it in the back office; the affected rows are backed up then and the change can be undone. Not supported: schema changes, joins in UPDATE/DELETE (use a subquery in WHERE), ON DUPLICATE KEY UPDATE, REPLACE, tables without transactions or with triggers. Check selectivity first with sql_select. Always explain the change in "description" (shown to the user).',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'sql' => ['type' => 'string', 'description' => 'Single INSERT, UPDATE or DELETE statement.'],
+                        'description' => ['type' => 'string', 'description' => 'What the change does and why, for the person approving it.'],
+                    ],
+                    'required' => ['sql', 'description'],
+                ],
+                'annotations' => ['readOnlyHint' => false, 'destructiveHint' => false, 'idempotentHint' => false, 'openWorldHint' => false],
+            ],
+            [
+                'name' => 'change_list',
+                'title' => 'Proposed changes and their state',
+                'description' => 'Lists proposed data changes: pending, executed, rejected, undone or failed, with row counts and messages.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'status' => ['type' => 'string', 'enum' => ['pending', 'executed', 'rejected', 'undone', 'failed']],
+                        'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'default' => 20],
+                    ],
+                ],
+                'annotations' => $ro,
+            ],
+            [
+                'name' => 'db_dump_url',
+                'title' => 'Database dump for a local copy',
+                'description' => 'Returns a one-time URL (valid 10 minutes) and a curl command that downloads a gzipped SQL dump of the shop for a local Docker copy. Profiles: structure (tables only), catalog (no customers, orders, carts, messages), full (everything except logs/statistics). Personal data are anonymised on the server according to the masking settings; customers and employees get e-mails customer<ID>@example.invalid / employee<ID>@example.invalid and the password written in the dump header. Call with plan_only=true first to see which tables are included and their size. Run the curl command yourself, then import with: gunzip -c dump.sql.gz | mysql ...',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'profile' => ['type' => 'string', 'enum' => LmnMcpDump::PROFILES, 'default' => 'catalog'],
+                        'exclude' => ['type' => 'array', 'items' => ['type' => 'string'], 'description' => 'Tables (without prefix, * wildcard) to export as structure only.'],
+                        'max_table_mb' => ['type' => 'integer', 'minimum' => 0, 'default' => 0, 'description' => 'Tables with more data than this are exported as structure only (0 = no limit).'],
+                        'local_domain' => ['type' => 'string', 'description' => 'E.g. "localhost:8080": sets the shop domain in the dump, turns SSL off.'],
+                        'disable_mail' => ['type' => 'boolean', 'default' => true, 'description' => 'With local_domain: set PS_MAIL_METHOD=3 (never send e-mails).'],
+                        'plan_only' => ['type' => 'boolean', 'default' => false, 'description' => 'Only list the tables and how they would be exported.'],
+                    ],
+                ],
+                'annotations' => $ro,
+            ],
+            [
+                'name' => 'module_upload_url',
+                'title' => 'Upload a module ZIP (needs approval)',
+                'description' => 'Returns a one-time URL (valid 10 minutes) and a curl command to upload a module ZIP (one top-level folder named after the module, containing <module>/<module>.php). The server checks it and shows the user a diff against the installed files; the module is installed or upgraded only after the user approves it in the back office (files are backed up first and can be rolled back). Allowed: ' . self::moduleRulesText() . '.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'module' => ['type' => 'string', 'description' => 'Technical module name (folder name).'],
+                    ],
+                    'required' => ['module'],
+                ],
+                'annotations' => ['readOnlyHint' => false, 'destructiveHint' => false, 'idempotentHint' => false, 'openWorldHint' => false],
+            ],
+            [
+                'name' => 'module_upload_list',
+                'title' => 'Module uploads and their state',
+                'description' => 'Lists uploaded module ZIPs: pending, applied, rejected, failed or rolled back, with versions and messages.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'limit' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 100, 'default' => 20],
+                    ],
+                ],
+                'annotations' => $ro,
+            ],
+            [
+                'name' => 'files_list',
+                'title' => 'List module / theme / override files',
+                'description' => 'Lists files under modules/, themes/ or override/ with size, modification time and optionally git_sha1 (equal to "git hash-object", so files can be compared with a repository without reading them). Configuration files, keys and credentials are not readable.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'path' => ['type' => 'string', 'description' => 'Folder relative to the shop root, e.g. "modules/mymodule" or "themes/classic/templates".'],
+                        'pattern' => ['type' => 'string', 'description' => 'Only files matching this wildcard, e.g. "*.tpl".'],
+                        'hashes' => ['type' => 'boolean', 'default' => false],
+                        'max_depth' => ['type' => 'integer', 'minimum' => 0, 'maximum' => 20, 'default' => 10],
+                    ],
+                    'required' => ['path'],
+                ],
+                'annotations' => $ro,
+            ],
+            [
+                'name' => 'file_read',
+                'title' => 'Read a module / theme / override file',
+                'description' => 'Returns lines of a text file under modules/, themes/ or override/ (max 5000 lines per call). E-mail addresses are masked.',
+                'inputSchema' => [
+                    'type' => 'object',
+                    'properties' => [
+                        'path' => ['type' => 'string', 'description' => 'File relative to the shop root, e.g. "modules/mymodule/mymodule.php".'],
+                        'from_line' => ['type' => 'integer', 'minimum' => 1, 'default' => 1],
+                        'lines' => ['type' => 'integer', 'minimum' => 1, 'maximum' => 5000, 'default' => 1000],
+                    ],
+                    'required' => ['path'],
+                ],
+                'annotations' => $ro,
+            ],
         ];
+    }
+
+    /** Only the tools of switched-on features. */
+    public function enabledDefinitions()
+    {
+        $out = [];
+        foreach ($this->definitions() as $def) {
+            if ($this->has($def['name'])) {
+                $out[] = $def;
+            }
+        }
+
+        return $out;
+    }
+
+    private static function moduleRulesText()
+    {
+        $parts = [];
+        $parts[] = LmnMcpModules::installAllowed() ? 'installing new modules' : 'NOT installing new modules';
+        $parts[] = LmnMcpModules::upgradeAllowed() ? 'upgrading installed modules' : 'NOT upgrading installed modules';
+        $patterns = LmnMcpConfig::modulePatterns();
+        $parts[] = $patterns ? 'only modules matching ' . implode(', ', $patterns) : 'any module except lmn_mcp itself';
+
+        return implode('; ', $parts);
     }
 
     // ------------------------------------------------------------------ tools
@@ -275,8 +445,14 @@ class LmnMcpTools
                 'masking' => $this->masker->describe(),
                 'max_rows' => $this->maxRows,
                 'query_timeout_seconds' => $this->timeout,
-                'writes' => 'never executed by this connector',
+                'writes' => 'never executed directly; change_propose and module uploads wait for approval in the back office',
             ]),
+            'features' => self::features() + [
+                'module_install_allowed' => LmnMcpModules::installAllowed(),
+                'module_upgrade_allowed' => LmnMcpModules::upgradeAllowed(),
+                'module_name_patterns' => LmnMcpConfig::modulePatterns(),
+                'max_rows_per_change' => LmnMcpConfig::getInt('LMN_MCP_WRITE_MAX_ROWS', 1, 100000),
+            ],
             'multistore' => (bool) Shop::isFeatureActive(),
             'default_shop_id' => (int) Configuration::get('PS_SHOP_DEFAULT'),
             'shops' => $shops,
@@ -674,6 +850,177 @@ class LmnMcpTools
         }
 
         return ['data' => ['cleared' => $done, 'skipped' => $skipped], 'rows' => null];
+    }
+
+    private function toolChangePropose(array $args)
+    {
+        $changes = new LmnMcpChanges(null, $this->timeout);
+        $data = $changes->propose(
+            isset($args['sql']) ? (string) $args['sql'] : '',
+            isset($args['description']) ? (string) $args['description'] : '',
+            $this->ip
+        );
+
+        return ['data' => $data, 'rows' => $data['affected_rows']];
+    }
+
+    private function toolChangeList(array $args)
+    {
+        $status = isset($args['status']) && in_array($args['status'], ['pending', 'executed', 'rejected', 'undone', 'failed'], true) ? $args['status'] : null;
+        $limit = isset($args['limit']) ? max(1, min(100, (int) $args['limit'])) : 20;
+        $out = [];
+        foreach (LmnMcpChanges::latest($limit, $status) as $c) {
+            $out[] = [
+                'id' => (int) $c['id_lmn_mcp_change'],
+                'status' => $c['status'],
+                'created' => $c['date_add'],
+                'updated' => $c['date_upd'],
+                'type' => $c['stmt_type'],
+                'table' => $c['table_name'],
+                'description' => $c['description'],
+                'sql' => $c['sql_text'],
+                'matched_rows' => $c['matched_rows'] === null ? null : (int) $c['matched_rows'],
+                'affected_rows' => $c['affected_rows'] === null ? null : (int) $c['affected_rows'],
+                'undo_available' => (bool) $c['undo_available'],
+                'message' => $this->masker->maskText($c['message']),
+            ];
+        }
+
+        return ['data' => ['changes' => $out, 'count' => count($out)], 'rows' => count($out)];
+    }
+
+    private function toolDbDumpUrl(array $args)
+    {
+        LmnMcpDump::validateOptions($args);
+        $options = [
+            'profile' => isset($args['profile']) ? (string) $args['profile'] : 'catalog',
+            'exclude' => isset($args['exclude']) && is_array($args['exclude']) ? array_values(array_filter($args['exclude'], 'is_string')) : [],
+            'max_table_mb' => isset($args['max_table_mb']) ? max(0, (int) $args['max_table_mb']) : 0,
+            'local_domain' => isset($args['local_domain']) ? (string) $args['local_domain'] : '',
+            'disable_mail' => !isset($args['disable_mail']) || (bool) $args['disable_mail'],
+            // The assistant cannot switch anonymisation off; it follows the masking setting.
+            'anonymize' => $this->masker->isPiiEnabled(),
+        ];
+        $dump = new LmnMcpDump($options, $this->masker, _DB_PREFIX_);
+        $plan = $dump->plan();
+        $summary = ['data' => 0, 'structure' => 0, 'data_mb' => 0.0];
+        foreach ($plan as $t) {
+            if ($t['mode'] === 'data') {
+                ++$summary['data'];
+                $summary['data_mb'] += $t['size_mb'];
+            } elseif ($t['mode'] === 'structure') {
+                ++$summary['structure'];
+            }
+        }
+        $summary['data_mb'] = round($summary['data_mb'], 1);
+        $result = [
+            'options' => $options,
+            'tables_with_data' => $summary['data'],
+            'tables_structure_only' => $summary['structure'],
+            'approx_size_mb_uncompressed' => $summary['data_mb'],
+            'tables' => array_map(function ($t) {
+                return $t['mode'] === 'data' ? $t['table'] . ' (' . $t['size_mb'] . ' MB)' : $t['table'] . ' [' . $t['mode'] . ': ' . $t['reason'] . ']';
+            }, $plan),
+        ];
+        if (empty($args['plan_only'])) {
+            $ticket = LmnMcpTicket::create('dump', $options);
+            $url = self::endpointUrl('dump', ['ticket' => $ticket]);
+            $file = preg_replace('/[^a-z0-9]+/', '-', strtolower(_DB_NAME_)) . '-' . $options['profile'] . '-' . date('Ymd-His') . '.sql.gz';
+            $result['url'] = $url;
+            $result['expires_at'] = date('c', time() + LmnMcpTicket::TTL);
+            $result['curl'] = 'curl -fSL -o ' . $file . ' "' . $url . '"';
+            $result['import'] = 'gunzip -c ' . $file . ' | mysql -u USER -p DATABASE';
+            $result['note'] = 'The URL works once. The login password for anonymised customers/employees is in the first lines of the dump.';
+        }
+
+        return ['data' => $result, 'rows' => count($plan)];
+    }
+
+    private function toolModuleUploadUrl(array $args)
+    {
+        $name = isset($args['module']) ? trim((string) $args['module']) : '';
+        $action = LmnMcpModules::installedVersion($name) === null ? 'install' : 'upgrade';
+        $error = LmnMcpModules::permissionError($name, $action);
+        if ($error !== null) {
+            throw new LmnMcpToolException($error);
+        }
+        if (!class_exists('ZipArchive')) {
+            throw new LmnMcpToolException('The PHP zip extension is not available on the server.');
+        }
+        $ticket = LmnMcpTicket::create('upload', ['module' => $name]);
+        $url = self::endpointUrl('upload', ['ticket' => $ticket]);
+
+        return ['data' => [
+            'module' => $name,
+            'action' => $action,
+            'installed_version' => LmnMcpModules::installedVersion($name),
+            'url' => $url,
+            'expires_at' => date('c', time() + LmnMcpTicket::TTL),
+            'curl' => 'curl -fsS -X POST -H "Content-Type: application/zip" --data-binary @' . $name . '.zip "' . $url . '"',
+            'zip_layout' => $name . '/' . $name . '.php, ' . $name . '/... (one top-level folder; e.g. "git archive --prefix=' . $name . '/ -o ' . $name . '.zip HEAD")',
+            'max_size_mb' => (int) (LmnMcpModules::MAX_ZIP_BYTES / 1048576),
+            'note' => 'The URL works once. The response contains the upload id; the user then approves it in the back office.',
+        ], 'rows' => null];
+    }
+
+    private function toolModuleUploadList(array $args)
+    {
+        $limit = isset($args['limit']) ? max(1, min(100, (int) $args['limit'])) : 20;
+        $out = [];
+        foreach (LmnMcpModules::latest($limit) as $u) {
+            $s = $u['summary'];
+            $out[] = [
+                'id' => (int) $u['id_lmn_mcp_upload'],
+                'status' => $u['status'],
+                'created' => $u['date_add'],
+                'updated' => $u['date_upd'],
+                'module' => $u['module_name'],
+                'action' => $u['action'],
+                'version_old' => $u['version_old'],
+                'version_new' => $u['version_new'],
+                'files_added' => isset($s['added']) ? count($s['added']) : null,
+                'files_changed' => isset($s['changed']) ? count($s['changed']) : null,
+                'message' => $u['message'],
+            ];
+        }
+
+        return ['data' => ['uploads' => $out, 'count' => count($out)], 'rows' => count($out)];
+    }
+
+    private function toolFilesList(array $args)
+    {
+        $files = new LmnMcpFiles(_PS_ROOT_DIR_, $this->masker);
+        $data = $files->listDir(
+            isset($args['path']) ? $args['path'] : '',
+            isset($args['pattern']) ? (string) $args['pattern'] : '',
+            !empty($args['hashes']),
+            isset($args['max_depth']) ? (int) $args['max_depth'] : 10
+        );
+
+        return ['data' => $data, 'rows' => $data['count']];
+    }
+
+    private function toolFileRead(array $args)
+    {
+        $files = new LmnMcpFiles(_PS_ROOT_DIR_, $this->masker);
+        $data = $files->read(
+            isset($args['path']) ? $args['path'] : '',
+            isset($args['from_line']) ? (int) $args['from_line'] : 1,
+            isset($args['lines']) ? (int) $args['lines'] : 1000
+        );
+
+        return ['data' => $data, 'rows' => $data['to_line'] - $data['from_line'] + 1];
+    }
+
+    /**
+     * Absolute URL of a front controller of this module. Context->link is not set up
+     * in the API request (FrontController::init() is skipped), so a new Link is used.
+     */
+    private static function endpointUrl($controller, array $params)
+    {
+        $link = new Link();
+
+        return $link->getModuleLink('lmn_mcp', $controller, $params, true);
     }
 
     // ---------------------------------------------------------------- helpers
