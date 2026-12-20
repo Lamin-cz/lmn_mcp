@@ -28,6 +28,8 @@ class LmnMcpConfig
             'LMN_MCP_DURATION' => 30,
             'LMN_MCP_IP_WHITELIST' => '',
             'LMN_MCP_REQUIRE_HTTPS' => 1,
+            // Accept the token as ?token= in the URL (clients that cannot send headers, e.g. claude.ai connectors)
+            'LMN_MCP_URL_TOKEN' => 0,
             'LMN_MCP_MASK_PII' => 1,
             'LMN_MCP_MASK_SECRETS' => 1,
             'LMN_MCP_MASK_COLUMNS' => self::DEFAULT_MASK_COLUMNS,
@@ -50,6 +52,7 @@ class LmnMcpConfig
             'LMN_MCP_TICKETS' => '',
             'LMN_MCP_TOKEN_HASH' => '',
             'LMN_MCP_TOKEN_HINT' => '',
+            'LMN_MCP_TOKEN_CREATED' => 0,
             'LMN_MCP_EXPIRES' => 0,
             'LMN_MCP_STARTED' => 0,
             'LMN_MCP_LOG_FROM' => 0,

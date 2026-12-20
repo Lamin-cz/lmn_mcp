@@ -12,7 +12,7 @@ if (!defined('_PS_VERSION_')) {
 /**
  * Short-lived, single-use tickets for the transfers that do not fit into a JSON-RPC
  * call: database dump download and module ZIP upload. The assistant gets a URL with
- * the ticket and runs curl; the MCP token itself never appears in a URL.
+ * the ticket and runs curl; the MCP token itself is never put into these links.
  * Only a SHA-256 hash of each ticket is stored.
  */
 class LmnMcpTicket

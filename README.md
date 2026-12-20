@@ -24,7 +24,7 @@ Komunikuje přes standardní **MCP (Model Context Protocol)** po HTTP, takže v 
 
 1. Nahrajte složku `lmn_mcp` do `modules/` (nebo ZIP přes Správce modulů) a modul nainstalujte.
 2. **Moduly → LMN MCP konektor → Konfigurovat → Aktivovat.**
-3. Zkopírujte token (zobrazí se jen jednou) a připojte klienta:
+3. Zkopírujte token (zobrazí se jen jednou) a připojte klienta. Token se při aktivaci ani deaktivaci nemění, klienta tedy nastavujete jen jednou. Nový token vytvoříte ručně tlačítkem **Vygenerovat nový token**.
 
 ```bash
 claude mcp add --transport http lmn-mujshop-cz "https://mujshop.cz/module/lmn_mcp/api" --header "X-Lmn-Token: lmn_…"
@@ -35,6 +35,15 @@ Druhá možnost je `.mcp.json` v repozitáři projektu, kde se token čte z prom
 ```json
 {"mcpServers":{"lmn-mujshop-cz":{"type":"http","url":"https://mujshop.cz/module/lmn_mcp/api","headers":{"X-Lmn-Token":"${LMN_MCP_TOKEN}"}}}}
 ```
+
+### Claude na webu (vlastní konektor)
+
+Claude na webu neumí posílat vlastní hlavičky, token proto může být přímo v adrese:
+
+1. V **Nastavení** modulu zapněte **Token v adrese** a do **Povolených IP adres** zadejte adresy Anthropicu (`160.79.104.0/21, 153.61.216.0/21`) a případně svou.
+2. V Claude: **Nastavení → Konektory → Přidat vlastní konektor** a vložte adresu `https://mujshop.cz/module/lmn_mcp/api?token=lmn_…` (administrace ji ukáže hned po vytvoření tokenu).
+
+Konektor pak stačí nechat nastavený: mimo aktivní okno endpoint odpovídá chybou, po další aktivaci funguje znovu. Adresa s tokenem se může objevit v access logu webserveru, proto je volba ve výchozím stavu vypnutá.
 
 ## Nástroje
 
@@ -71,7 +80,7 @@ Když je relace aktivní, je v horní liště administrace vedle vyhledávání 
 Konektor **sám nikdy nezapisuje do databáze**. Zápis navržený přes `change_propose` provede až zaměstnanec v administraci (viz [Rozšíření](#rozšíření)). Čtení hlídá několik vrstev:
 
 1. **Časové okno**: výchozí délka 30 minut, maximum 8 hodin, tlačítka Prodloužit a Ihned deaktivovat. Mimo okno endpoint odmítá všechny požadavky.
-2. **Token**: 256 bitů, při každé aktivaci nový. V DB je uložen jen jeho SHA-256 hash.
+2. **Token**: 256 bitů, v DB je uložen jen jeho SHA-256 hash. Vznikne při první aktivaci a zůstává stejný, dokud ho ručně nevygenerujete znovu. Bez aktivního okna nic neodemkne. Posílá se v hlavičce, v adrese (`?token=`) jen po zapnutí v nastavení.
 3. **Relace databáze READ ONLY**: zápis odmítne samotný MySQL/MariaDB server (ověřeno i pro DDL). Pokud server relaci READ ONLY nepodporuje a není nastavený samostatný uživatel, konektor odmítne fungovat.
 4. **Volitelný samostatný MySQL uživatel jen s právem SELECT** (doporučeno). Návod je přímo v administraci modulu.
 5. **Kontrola SQL**: jen jeden příkaz, žádné `INTO OUTFILE`, `SLEEP`, `LOAD_FILE`, `FOR UPDATE` ani spustitelné komentáře `/*! */`.
@@ -93,7 +102,7 @@ Konektor **sám nikdy nezapisuje do databáze**. Zápis navržený přes `change
    - limit požadavků za minutu,
    - odmítání požadavků z prohlížeče (hlavička `Origin`).
 10. **Auditní log** všech volání v administraci, uchovávaný 30 dní. Zaznamenává i stažení dumpu, nahrání modulu a každé schválení, zamítnutí a vrácení zpět.
-11. **Jednorázové odkazy** pro dump a nahrání modulu: platí 10 minut, jen jednou a jen během aktivní relace. Nový token nebo deaktivace je zruší. MCP token se v URL nikdy neobjeví.
+11. **Jednorázové odkazy** pro dump a nahrání modulu: platí 10 minut, jen jednou a jen během aktivní relace. Nový token nebo deaktivace je zruší. MCP token se do těchto odkazů nikdy nedává.
 
 Endpoint obchází `FrontController::init()`. API volání proto nevytváří cookies, košíky ani návštěvníky a neblokuje je režim údržby.
 

@@ -42,24 +42,29 @@
         <strong>{l s='Active' mod='lmn_mcp'}</strong>
         &mdash; {l s='expires at' mod='lmn_mcp'} {$lmn.expires_at|escape:'htmlall':'UTF-8'}
         (<span id="lmn-remaining" data-seconds="{$lmn.remaining|intval}"></span>)
-        {if $lmn.token_hint}
-          &mdash; {l s='token ending with' mod='lmn_mcp'} <code>…{$lmn.token_hint|escape:'htmlall':'UTF-8'}</code>
-        {/if}
       {else}
         <span class="lmn-dot lmn-off"></span>
         <strong>{l s='Inactive' mod='lmn_mcp'}</strong> &mdash; {l s='the endpoint refuses all requests.' mod='lmn_mcp'}
       {/if}
     </div>
+    <p>
+      {if $lmn.has_token}
+        {l s='Token ending with' mod='lmn_mcp'} <code>…{$lmn.token_hint|escape:'htmlall':'UTF-8'}</code>
+        {if $lmn.token_created}({l s='created' mod='lmn_mcp'} {$lmn.token_created|escape:'htmlall':'UTF-8'}){/if}
+        &mdash; {l s='stays the same after deactivation and the next activation.' mod='lmn_mcp'}
+      {else}
+        {l s='No token yet; it is created at the first activation.' mod='lmn_mcp'}
+      {/if}
+    </p>
 
     <div class="lmn-actions">
-      <form method="post" action="{$lmn.form_action|escape:'htmlall':'UTF-8'}">
-        <button type="submit" name="submitLmnMcpActivate" class="btn btn-primary"
-          {if $lmn.active}onclick="return confirm('{l s='This creates a new token and disconnects the current client. Continue?' mod='lmn_mcp' js=1}');"{/if}>
-          <i class="icon-play"></i>
-          {if $lmn.active}{l s='New token' mod='lmn_mcp'}{else}{l s='Activate' mod='lmn_mcp'}{/if}
-          ({$lmn.settings.LMN_MCP_DURATION|intval} min)
-        </button>
-      </form>
+      {if !$lmn.active}
+        <form method="post" action="{$lmn.form_action|escape:'htmlall':'UTF-8'}">
+          <button type="submit" name="submitLmnMcpActivate" class="btn btn-primary">
+            <i class="icon-play"></i> {l s='Activate' mod='lmn_mcp'} ({$lmn.settings.LMN_MCP_DURATION|intval} min)
+          </button>
+        </form>
+      {/if}
       {if $lmn.active}
         <form method="post" action="{$lmn.form_action|escape:'htmlall':'UTF-8'}">
           <button type="submit" name="submitLmnMcpExtend" class="btn btn-default">
@@ -72,6 +77,14 @@
           </button>
         </form>
       {/if}
+      {if $lmn.has_token}
+        <form method="post" action="{$lmn.form_action|escape:'htmlall':'UTF-8'}">
+          <button type="submit" name="submitLmnMcpNewToken" class="btn btn-default"
+            onclick="return confirm('{l s='The current token stops working and every client must be reconnected with the new one. Continue?' mod='lmn_mcp' js=1}');">
+            <i class="icon-key"></i> {l s='Generate new token' mod='lmn_mcp'}
+          </button>
+        </form>
+      {/if}
     </div>
 
     {if $lmn.new_token}
@@ -79,6 +92,10 @@
       <p><strong>{l s='Token (shown only once):' mod='lmn_mcp'}</strong></p>
       <div class="lmn-token" id="lmn-token">{$lmn.new_token|escape:'htmlall':'UTF-8'}</div>
       <p class="help-block">{l s='Only a hash is stored in the shop. If you lose the token, generate a new one.' mod='lmn_mcp'}</p>
+      {if $lmn.settings.LMN_MCP_URL_TOKEN}
+        <p><strong>{l s='URL for a claude.ai custom connector (shown only once):' mod='lmn_mcp'}</strong></p>
+        <div class="lmn-token">{$lmn.connector_url|escape:'htmlall':'UTF-8'}</div>
+      {/if}
     {/if}
 
     {if !$lmn.is_https && $lmn.settings.LMN_MCP_REQUIRE_HTTPS}
@@ -95,7 +112,13 @@
     <pre>{$lmn.cli_command|escape:'htmlall':'UTF-8'}</pre>
     <p>{l s='B) Project file .mcp.json; the token is read from the LMN_MCP_TOKEN environment variable, so the file can be committed:' mod='lmn_mcp'}</p>
     <pre>{$lmn.mcp_json|escape:'htmlall':'UTF-8'}</pre>
-    <p class="help-block">{l s='After a new token is generated, update it in the client. When the session expires, the client simply stops getting answers.' mod='lmn_mcp'}</p>
+    <p>{l s='C) Claude on the web (Settings > Connectors > Add custom connector), which cannot send headers: the token goes into the URL.' mod='lmn_mcp'}</p>
+    {if $lmn.settings.LMN_MCP_URL_TOKEN}
+      <pre>{$lmn.connector_url|escape:'htmlall':'UTF-8'}</pre>
+    {else}
+      <div class="alert alert-info">{l s='Token in the URL is disabled. Enable it in the settings below.' mod='lmn_mcp'}</div>
+    {/if}
+    <p class="help-block">{l s='The token does not change on activation or deactivation, so the client stays configured. Only after you generate a new token must it be updated in the client. Outside the session window the client simply gets no answers.' mod='lmn_mcp'}</p>
   </div>
 
   {* ----------------------------------------------------- proposed changes *}
@@ -321,6 +344,14 @@
         <label class="control-label col-lg-3">{l s='Require HTTPS' mod='lmn_mcp'}</label>
         <div class="col-lg-9">
           <label class="checkbox-inline"><input type="checkbox" name="LMN_MCP_REQUIRE_HTTPS" value="1" {if $lmn.settings.LMN_MCP_REQUIRE_HTTPS}checked{/if}> {l s='Refuse plain HTTP (disable only for a local Docker shop).' mod='lmn_mcp'}</label>
+        </div>
+      </div>
+
+      <div class="form-group">
+        <label class="control-label col-lg-3">{l s='Token in URL' mod='lmn_mcp'}</label>
+        <div class="col-lg-9">
+          <label class="checkbox-inline"><input type="checkbox" name="LMN_MCP_URL_TOKEN" value="1" {if $lmn.settings.LMN_MCP_URL_TOKEN}checked{/if}> {l s='Also accept the token as ?token= in the endpoint URL (for Claude on the web).' mod='lmn_mcp'}</label>
+          <p class="help-block">{l s='The URL with the token can end up in the web server access log. Restrict the allowed IP addresses: Claude on the web connects from' mod='lmn_mcp'} <code>{$lmn.anthropic_ips|escape:'htmlall':'UTF-8'}</code></p>
         </div>
       </div>
 

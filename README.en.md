@@ -24,7 +24,7 @@ It speaks the standard **MCP (Model Context Protocol)** over HTTP, so a single `
 
 1. Upload the `lmn_mcp` folder to `modules/` (or the ZIP via the Module Manager) and install the module.
 2. **Modules → LMN MCP connector → Configure → Activate.**
-3. Copy the token (it is shown only once) and connect the client:
+3. Copy the token (it is shown only once) and connect the client. The token does not change on activation or deactivation, so you set up the client only once. Create a new one by hand with **Generate new token**.
 
 ```bash
 claude mcp add --transport http lmn-myshop-com "https://myshop.com/module/lmn_mcp/api" --header "X-Lmn-Token: lmn_…"
@@ -35,6 +35,15 @@ Alternatively, put a `.mcp.json` in the project repository. The token is read fr
 ```json
 {"mcpServers":{"lmn-myshop-com":{"type":"http","url":"https://myshop.com/module/lmn_mcp/api","headers":{"X-Lmn-Token":"${LMN_MCP_TOKEN}"}}}}
 ```
+
+### Claude on the web (custom connector)
+
+Claude on the web cannot send custom headers, so the token can go into the URL:
+
+1. In the module **Settings**, enable **Token in URL** and put Anthropic's addresses (`160.79.104.0/21, 153.61.216.0/21`) and optionally your own into **Allowed IP addresses**.
+2. In Claude: **Settings → Connectors → Add custom connector** and paste `https://myshop.com/module/lmn_mcp/api?token=lmn_…` (the back office shows it right after the token is created).
+
+Leave the connector configured: outside the active window the endpoint answers with an error, after the next activation it works again. The URL with the token can end up in the web server access log, which is why the option is off by default.
 
 ## Tools
 
@@ -71,7 +80,7 @@ While a session is active, a pulsing **MCP** badge appears in the back office he
 The connector **never writes to the database itself**. A write proposed through `change_propose` is carried out by an employee in the back office (see [Extensions](#extensions)). Several layers guard the reads:
 
 1. **Time window**: 30 minutes by default, 8 hours at most, with Extend and Deactivate now buttons. Outside the window the endpoint refuses every request.
-2. **Token**: 256 bits, new on every activation. Only its SHA-256 hash is stored in the DB.
+2. **Token**: 256 bits, only its SHA-256 hash is stored in the DB. It is created at the first activation and stays the same until you generate a new one by hand. Without an active window it unlocks nothing. It is sent in a header, in the URL (`?token=`) only when enabled in the settings.
 3. **READ ONLY database session**: writes are refused by the MySQL/MariaDB server itself (verified for DDL too). If the server does not support a READ ONLY session and no separate user is configured, the connector refuses to work.
 4. **Optional separate MySQL user with SELECT privilege only** (recommended). Instructions are right in the module's back office page.
 5. **SQL check**: a single statement only, no `INTO OUTFILE`, `SLEEP`, `LOAD_FILE`, `FOR UPDATE` or executable `/*! */` comments.
@@ -93,7 +102,7 @@ The connector **never writes to the database itself**. A write proposed through 
    - rate limit per minute,
    - requests from browsers are refused (`Origin` header).
 10. **Audit log** of all calls in the back office, kept for 30 days. It also records dump downloads, module uploads and every approval, rejection and undo.
-11. **One-time links** for the dump and module upload: valid for 10 minutes, once, and only while a session is active. A new token or deactivation cancels them. The MCP token never appears in a URL.
+11. **One-time links** for the dump and module upload: valid for 10 minutes, once, and only while a session is active. A new token or deactivation cancels them. The MCP token is never put into these links.
 
 The endpoint bypasses `FrontController::init()`. API calls therefore create no cookies, carts or visitors, and maintenance mode does not block them.
 

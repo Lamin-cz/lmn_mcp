@@ -88,7 +88,17 @@ class LmnMcpHttp
         if (!$this->preflight($ip, ['POST'])) {
             return;
         }
-        if (!LmnMcpSession::verifyToken($this->extractToken())) {
+        $token = $this->extractToken();
+        if ($token === null && isset($_GET['token']) && is_string($_GET['token']) && $_GET['token'] !== '') {
+            // ?token= for clients that cannot send headers (claude.ai custom connectors).
+            if (!(int) LmnMcpConfig::get('LMN_MCP_URL_TOKEN')) {
+                $this->deny($ip, 403, 'Token in the URL is disabled. Send it in the X-Lmn-Token header, or allow it in the connector settings.');
+
+                return;
+            }
+            $token = trim($_GET['token']);
+        }
+        if (!LmnMcpSession::verifyToken($token)) {
             $this->deny($ip, 403, 'Invalid or missing token.');
 
             return;
